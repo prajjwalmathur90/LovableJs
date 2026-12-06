@@ -264,31 +264,36 @@ export function defaultPlan(prompt: string): TodoItem[] {
   return [
     {
       content: `Reason about the UX, layout, and visual hierarchy for "${sanitizedPrompt}"`,
-      status: "in_progress",
+      status: "pending",
       phase: "design",
     },
     {
-      content: "Set up boilerplate structure in src/App.tsx with root component",
+      content:
+        "Set up boilerplate structure in src/App.tsx with root component",
       status: "pending",
       phase: "build",
     },
     {
-      content: "Build modular UI components under src/components/ with Tailwind CSS",
+      content:
+        "Build modular UI components under src/components/ with Tailwind CSS",
       status: "pending",
       phase: "build",
     },
     {
-      content: "Implement local state management, interactivity, and data flows",
+      content:
+        "Implement local state management, interactivity, and data flows",
       status: "pending",
       phase: "build",
     },
     {
-      content: "Polish visual styling, spacing, typography, and responsive design",
+      content:
+        "Polish visual styling, spacing, typography, and responsive design",
       status: "pending",
       phase: "review",
     },
     {
-      content: "Verify build compilation, review edge cases, and ensure preview readiness",
+      content:
+        "Verify build compilation, review edge cases, and ensure preview readiness",
       status: "pending",
       phase: "review",
     },
