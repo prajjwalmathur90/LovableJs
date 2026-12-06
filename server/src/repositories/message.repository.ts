@@ -7,7 +7,12 @@ import {
 import prisma from "../lib/prisma";
 import { FileCollection } from "../lib/sandbox";
 import { AgentChatMessage } from "../agents/types";
-import { formatPlanForAgent, parsePlanMessage } from "../lib/plan";
+import {
+  formatPlanForAgent,
+  parsePlanMessage,
+  serializePlanMessage,
+  TodoItem,
+} from "../lib/plan";
 
 export async function getMessagesByProjectId(projectId: string) {
   return await prisma.message.findMany({
@@ -110,6 +115,34 @@ export async function saveResult(
     },
     include: {
       fragments: true,
+    },
+  });
+}
+
+export async function savePlanMessage(input: {
+  projectId: string;
+  messageId: string;
+  todos: TodoItem[];
+  activity?: { agent: string; details: string } | null;
+}) {
+  const content = serializePlanMessage(input.todos, input.activity);
+  if (input.messageId) {
+    return prisma.message.update({
+      where: {
+        id: input.messageId,
+      },
+      data: {
+        content,
+      },
+    });
+  }
+
+  return prisma.message.create({
+    data: {
+      projectId: input.projectId,
+      content,
+      role: MessageRole.ASSISTANT,
+      type: MessageType.RESULT,
     },
   });
 }

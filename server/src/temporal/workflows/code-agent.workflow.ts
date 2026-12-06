@@ -1,13 +1,25 @@
 import { proxyActivities } from "@temporalio/workflow";
-import * as activities from "../activities";
+import type * as activities from "../activities";
+import {
+  createAgentBasePayload,
+  emptyPipeineState,
+  WorkflowAgentMessage,
+  WorkflowPipelineState,
+} from "../workflow-types";
 
-const { createSandbox, saveResult, generateTitle, generateResponse } =
-  proxyActivities<typeof activities>({
-    startToCloseTimeout: "10 minutes",
-    retry: {
-      maximumAttempts: 3,
-    },
-  });
+const {
+  createSandbox,
+  saveResult,
+  generateTitle,
+  generateResponse,
+  loadMessages,
+  runPlannerActivity,
+} = proxyActivities<typeof activities>({
+  startToCloseTimeout: "10 minutes",
+  retry: {
+    maximumAttempts: 3,
+  },
+});
 
 export type CodeAgentInput = {
   projectId: string;
@@ -15,7 +27,20 @@ export type CodeAgentInput = {
 };
 
 export async function codeAgentWorkflow(input: CodeAgentInput) {
-  await createSandbox(input.projectId);
+  const sandboxId = await createSandbox(input.projectId);
+  const previousMessage = await loadMessages(input.projectId);
+
+  const thread =
+    previousMessage.length > 0
+      ? [...previousMessage]
+      : [{ role: "user", content: input.prompt }];
+
+  let state: WorkflowPipelineState = emptyPipeineState(
+    thread as WorkflowAgentMessage[],
+  );
+
+  // running the planner agent activity
+  state = await runPlannerActivity(createAgentBasePayload(input, state));
 
   const SAMPLE_SUMMARY = "A custom React app tailored to create TODO list app";
   const title = await generateTitle(SAMPLE_SUMMARY);
