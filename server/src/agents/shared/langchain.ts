@@ -35,3 +35,39 @@ export function lastAssistantText(messages: unknown[]): string {
 
   return "";
 }
+
+export type AgentStreamState = {
+  messages: unknown[];
+};
+
+function streamStateFromChunk(chunk: unknown): AgentStreamState | null {
+  if (!chunk || typeof chunk !== "object") {
+    return null;
+  }
+
+  const record = chunk as Record<string, unknown>;
+
+  if (Array.isArray(record.messages)) {
+    return { messages: record.messages };
+  }
+
+  return null;
+}
+
+export async function streamAgentValues(
+  stream: AsyncIterable<unknown> | Promise<AsyncIterable<unknown>>,
+  onProgress?: () => void,
+): Promise<unknown[]> {
+  let lastMessages: unknown[] = [];
+
+  for await (const chunk of await stream) {
+    onProgress?.();
+
+    const state = streamStateFromChunk(chunk);
+    if (state) {
+      lastMessages = state.messages;
+    }
+  }
+
+  return lastMessages;
+}
