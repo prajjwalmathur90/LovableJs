@@ -114,6 +114,7 @@ export async function runDesignerActivity(
 
     const result = await runDesigner({
       prompt: input.prompt,
+      todos: state.todos,
       thread: state.thread,
       signal: cancellationSignal(),
       onProgress: beat,
@@ -127,6 +128,9 @@ export async function runDesignerActivity(
 
     state.thread = result.thread;
     state.design = result.design;
+
+    state.todos = updateTodoStatusForAgent(state.todos, "designer", "complete");
+    state.todos = updateTodoStatusForAgent(state.todos, "builder", "start");
 
     await syncPlan(input.projectId, state, state.todos, {
       agent: "designer",

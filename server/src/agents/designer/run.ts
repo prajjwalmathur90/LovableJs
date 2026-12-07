@@ -1,6 +1,7 @@
 import { createAgent } from "langchain";
 import env from "../../config/env";
 import { getChatModel, hasllm } from "../../lib/model";
+import { formatDesignStepsForDesigner } from "../../lib/plan";
 import { DesignerInput, DesignerResult } from "../types";
 import { DESIGNER_PROMPT } from "./prompt";
 import { lastAssistantText, streamAgentValues } from "../shared/langchain";
@@ -23,12 +24,25 @@ export async function runDesigner(
   });
 
   const history = input.thread;
+  const designSteps = formatDesignStepsForDesigner(input.todos);
 
-  const contextTillNow = history.length
-    ? `User Request:\n${input.prompt}\n\nThread so far:\n
-  ${history.map((msg) => `${msg.role}: ${msg.content}`).join("\n\n")}
-  `
-    : input.prompt;
+  const parts: string[] = [
+    history.length || designSteps
+      ? `User Request:\n${input.prompt}`
+      : input.prompt,
+  ];
+
+  if (designSteps) {
+    parts.push(designSteps);
+  }
+
+  if (history.length > 0) {
+    parts.push(
+      `Thread so far:\n${history.map((msg) => `${msg.role}: ${msg.content}`).join("\n\n")}`,
+    );
+  }
+
+  const contextTillNow = parts.join("\n\n");
 
   const agentInput = {
     messages: [

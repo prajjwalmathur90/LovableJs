@@ -252,6 +252,29 @@ export function formatPlanForAgent(todos: TodoItem[]): string {
   return `Current plan:\n${lines.join("\n")}\n\nFollow this plan in order, update it with write_todos as you complete steps.`;
 }
 
+export function formatDesignStepsForDesigner(todos: TodoItem[]): string {
+  const designTodos = parseToDos(todos).filter(
+    (todo) => todo.phase === "design" && todo.status !== "cancelled",
+  );
+
+  if (designTodos.length === 0) {
+    return "";
+  }
+
+  const checklist = designTodos
+    .map(
+      (todo) =>
+        `- [${todo.status === "completed" ? "x" : " "}] ${todo.content}`,
+    )
+    .join("\n");
+
+  return (
+    `Design steps from the plan:\n` +
+    `${checklist}\n\n` +
+    `Do not implement or build these steps — only produce the design spec.`
+  );
+}
+
 export function parsePlanMessage(content: string): TodoItem[] | null {
   try {
     const parsed: Partial<PlanMessage> = JSON.parse(content);
