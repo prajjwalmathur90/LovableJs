@@ -11,6 +11,7 @@ import {
   loadMessages as loadMessagesFromDb,
   savePlanMessage,
 } from "../../repositories/message.repository";
+import { runDesigner } from "../../agents/designer/run";
 
 export async function loadMessages(
   projectId: string,
@@ -90,6 +91,46 @@ export async function runPlannerActivity(
     await syncPlan(input.projectId, state, state.todos, {
       agent: "planner",
       details: "HandOff to designer",
+    });
+
+    return state;
+  });
+}
+
+export async function runDesignerActivity(
+  input: AgentBasePayload,
+): Promise<WorkflowPipelineState> {
+  if (!hasllm()) {
+    return { ...input.state };
+  }
+
+  return withHeartbeat(async (beat) => {
+    const state = { ...input.state };
+
+    await syncPlan(input.projectId, state, state.todos, {
+      agent: "designer",
+      details: "designing the ui",
+    });
+
+    const result = await runDesigner({
+      prompt: input.prompt,
+      thread: state.thread,
+      signal: cancellationSignal(),
+      onProgress: beat,
+      onTodos: async (todos, activity) => {
+        if (activity) {
+          await syncPlan(input.projectId, state, state.todos, activity);
+        }
+        beat();
+      },
+    });
+
+    state.thread = result.thread;
+    state.design = result.design;
+
+    await syncPlan(input.projectId, state, state.todos, {
+      agent: "designer",
+      details: "design completed, Handing off to builder",
     });
 
     return state;

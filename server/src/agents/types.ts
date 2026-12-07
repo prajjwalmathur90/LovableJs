@@ -31,7 +31,7 @@ export interface DesignerInput extends AgentRunHooks {
   thread: AgentChatMessage[];
 }
 
-export interface DesignerResule {
+export interface DesignerResult {
   design: string;
   thread: AgentChatMessage[];
 }
