@@ -1,6 +1,6 @@
 import env from "../../config/env";
 import { getChatModel, hasllm } from "../../lib/model";
-import { defaultPlan } from "../../lib/plan";
+import { defaultPlan, parsePlannerTodos } from "../../lib/plan";
 import { appendAgentMessage } from "../shared/handoff";
 import { lastAssistantText, streamAgentValues } from "../shared/langchain";
 import { PlannerInput, PlannerResult } from "../types";
@@ -40,14 +40,19 @@ export async function runPlanner(input: PlannerInput): Promise<PlannerResult> {
     recursionLimit: 12,
   });
 
-  const lastMessages = await streamAgentValues(stream, input.onProgress);
+  const { todos: lastTodos, messages: lastMessages } = await streamAgentValues(
+    stream,
+    input.onProgress,
+  );
+
+  const parsedTodos = parsePlannerTodos(lastTodos);
 
   const notes =
     lastAssistantText(lastMessages) ||
     "[Hardcoded]: Plan created for the project";
   const thread = appendAgentMessage(input.thread, "planner", notes);
 
-  await input.onTodos?.(todos, {
+  await input.onTodos?.(parsedTodos, {
     agent: "planner",
     details: notes,
   });
@@ -55,6 +60,6 @@ export async function runPlanner(input: PlannerInput): Promise<PlannerResult> {
   return {
     notes,
     thread,
-    todos,
+    todos: parsedTodos,
   };
 }

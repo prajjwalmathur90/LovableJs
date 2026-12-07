@@ -16,14 +16,27 @@ const PHASE_INDEX: Record<ToDoPhase, number> = {
   cancelled: 3,
 };
 
+const EXPLICIT_PHASE_RE = /\bphase\s*:\s*(design|build|review)\b|\[(design|build|review)\]/;
+
+const REVIEW_PHASE_RE =
+  /\b(review\w*|polish\w*|summar(?:y|ies|ize|izing|ised|ising)\b|export\w*|verif(?:y|ies|ied|ying|ication)\b|preview\w*|audit\w*|validat(?:e|es|ed|ing|ion)\b|check(?:s|ed|ing)?\b|lint\w*|typecheck\w*|compil(?:e|es|ed|ing|ation)\b|bundl(?:e|es|ed|ing)\b|qa\b|inspect\w*|finaliz\w*|test(?:s|ed|ing)?\b|edge\s*cases?\b)/;
+
+const DESIGN_PHASE_RE =
+  /\b(design\w*|visual\w*|ux\b|ui\/ux\b|architect\w*|reason\w*|wirefram\w*|blueprint\w*|palette\w*|typograph\w*|aesthetic\w*|hierarch\w*|mockup\w*|color\s*(?:scheme|palette|system)s?\b|user\s*flows?\b|information\s*architecture\b|data\s*model\w*|schema\w*|type\s*scale\b|brand(?:ing)?\b|layout\s*(?:plan|structure|strategy|direction)\b)/;
+
 export function inferToDoPhase(content: string): ToDoPhase {
   const lower = content.toLowerCase();
 
-  if (/\b(review|polish|summary|export|verify|preview)/.test(lower)) {
+  const explicit = lower.match(EXPLICIT_PHASE_RE);
+  if (explicit) {
+    return (explicit[1] ?? explicit[2]) as ToDoPhase;
+  }
+
+  if (REVIEW_PHASE_RE.test(lower)) {
     return "review";
   }
 
-  if (/\b(design|visual|ux|architect|reason|wireframe)/.test(lower)) {
+  if (DESIGN_PHASE_RE.test(lower)) {
     return "design";
   }
 
@@ -201,6 +214,16 @@ export function normalizeToDo(value: unknown): TodoItem | null {
     status,
     phase,
   };
+}
+
+export function parsePlannerTodos(value: unknown): TodoItem[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map((item) => normalizeToDo(item))
+    .filter((item): item is TodoItem => Boolean(item));
 }
 
 export const normalizeTodo = normalizeToDo;

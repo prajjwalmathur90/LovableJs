@@ -37,39 +37,51 @@ export function lastAssistantText(messages: unknown[]): string {
 }
 
 export type AgentStreamState = {
+  todos: unknown[];
   messages: unknown[];
 };
 
-function streamStateFromChunk(chunk: unknown): AgentStreamState | null {
+function streamStateFromChunk(chunk: unknown): AgentStreamState {
   if (!chunk || typeof chunk !== "object") {
-    return null;
+    return { todos: [], messages: [] };
   }
 
   const record = chunk as Record<string, unknown>;
 
-  if (Array.isArray(record.messages)) {
-    return { messages: record.messages };
+  if ("todos" in record) {
+    return {
+      todos: Array.isArray(record.todos) ? record.todos : [],
+      messages: Array.isArray(record.messages) ? record.messages : [],
+    };
   }
 
-  return null;
+  if (Array.isArray(record.messages)) {
+    return { todos: [], messages: record.messages };
+  }
+
+  return { todos: [], messages: [] };
 }
 
 export async function streamAgentValues(
   stream: AsyncIterable<unknown> | Promise<AsyncIterable<unknown>>,
   onProgress?: () => void,
-): Promise<unknown[]> {
+): Promise<{ todos: unknown[]; messages: unknown[] }> {
   let lastMessages: unknown[] = [];
+  let lastTodos: unknown[] = [];
 
   for await (const chunk of await stream) {
     onProgress?.();
 
     console.log(chunk);
 
-    const state = streamStateFromChunk(chunk);
-    if (state) {
-      lastMessages = state.messages;
+    const { messages, todos } = streamStateFromChunk(chunk);
+    if (messages.length > 0) {
+      lastMessages = messages;
+    }
+    if (todos.length > 0) {
+      lastTodos = todos;
     }
   }
 
-  return lastMessages;
+  return { todos: lastTodos, messages: lastMessages };
 }
