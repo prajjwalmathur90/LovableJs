@@ -63,6 +63,8 @@ export async function streamAgentValues(
   for await (const chunk of await stream) {
     onProgress?.();
 
+    console.log(chunk);
+
     const state = streamStateFromChunk(chunk);
     if (state) {
       lastMessages = state.messages;

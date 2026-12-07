@@ -4,11 +4,8 @@ import { defaultPlan } from "../../lib/plan";
 import { appendAgentMessage } from "../shared/handoff";
 import { lastAssistantText, streamAgentValues } from "../shared/langchain";
 import { PlannerInput, PlannerResult } from "../types";
-import { createAgent } from "langchain";
-
-const PLANNER_PROMPT = `You are a planning lead. Do not write the code.
-In 2-4 sentences, outline how would you approach building the user's app
-(UX, risk, order or work). Do not use markdown headings.`;
+import { createAgent, todoListMiddleware } from "langchain";
+import { PLANNER_PROMPT } from "./prompt";
 
 export async function runPlanner(input: PlannerInput): Promise<PlannerResult> {
   const todos = input.todos.length ? input.todos : defaultPlan(input.prompt);
@@ -28,6 +25,7 @@ export async function runPlanner(input: PlannerInput): Promise<PlannerResult> {
     systemPrompt: PLANNER_PROMPT,
     version: "v1",
     signal: input.signal,
+    middleware: [todoListMiddleware()],
   });
 
   const history = input.thread;
