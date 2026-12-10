@@ -3,10 +3,10 @@ import { z } from "zod";
 import {
   compileSandbox,
   FileCollection,
-  readSandboxFiles,
   runSandboxCommand,
   writeSandboxFiles,
 } from "../../lib/sandbox";
+import { createReadFilesTool } from "../shared/tools";
 
 export function createBuilderTools(
   sandBoxId: string,
@@ -25,25 +25,7 @@ export function createBuilderTools(
     },
   );
 
-  const readFilesTool = tool(
-    async ({ files: filePaths }) => {
-      try {
-        const entries = await readSandboxFiles(sandBoxId, filePaths);
-        return JSON.stringify(entries);
-      } catch (error) {
-        return `Error reading files: ${error instanceof Error ? error.message : String(error)}`;
-      }
-    },
-    {
-      name: "readFiles",
-      description: "Read the contents of one or more files in the sandbox",
-      schema: z.object({
-        files: z
-          .array(z.string())
-          .describe("Relative file paths to read from the sandbox"),
-      }),
-    },
-  );
+  const readFilesTool = createReadFilesTool(sandBoxId);
 
   const createOrUpdateFilesTool = tool(
     async ({ files: entries }) => {

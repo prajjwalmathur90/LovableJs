@@ -53,3 +53,16 @@ export interface BuilderOutput {
   thread: AgentChatMessage[];
   files: FileCollection;
 }
+
+export interface ReviewerInput extends AgentRunHooks {
+  prompt: string;
+  todos: TodoItem[];
+  thread: AgentChatMessage[];
+  sandBoxId: string;
+  files: FileCollection;
+}
+
+export interface ReviewerOutput {
+  review: string;
+  thread: AgentChatMessage[];
+}

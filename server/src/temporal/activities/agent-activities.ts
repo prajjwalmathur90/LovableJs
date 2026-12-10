@@ -1,6 +1,7 @@
 import { cancellationSignal, heartbeat } from "@temporalio/activity";
 import {
   AgentBasePayload,
+  extractMustFixSection,
   WorkflowAgentMessage,
   WorkflowPipelineState,
 } from "../workflow-types";
@@ -13,6 +14,7 @@ import {
 } from "../../repositories/message.repository";
 import { runDesigner } from "../../agents/designer/run";
 import { runBuilder } from "../../agents/builder/run";
+import { runReviewer } from "../../agents/reviewer/run";
 
 export async function loadMessages(
   projectId: string,
@@ -186,6 +188,63 @@ export async function runBuilderActivity(
       agent: "builder",
       details: "build completed, Handing off to reviewer",
     });
+
+    return state;
+  });
+}
+
+export async function runReviewerActivity(
+  input: AgentBasePayload,
+): Promise<WorkflowPipelineState> {
+  if (!hasllm()) {
+    return { ...input.state };
+  }
+
+  return withHeartbeat(async (beat) => {
+    const state = { ...input.state };
+
+    await syncPlan(input.projectId, state, state.todos, {
+      agent: "reviewer",
+      details: "reviewing the app",
+    });
+
+    const result = await runReviewer({
+      prompt: input.prompt,
+      todos: state.todos,
+      thread: state.thread,
+      sandBoxId: input.sandboxId,
+      files: state.files,
+      signal: cancellationSignal(),
+      onProgress: beat,
+      onTodos: async (_todos, activity) => {
+        if (activity) {
+          await syncPlan(input.projectId, state, state.todos, activity);
+        }
+        beat();
+      },
+    });
+
+    state.thread = result.thread;
+    state.review = result.review;
+
+    const mustFix = extractMustFixSection(result.review);
+    if (mustFix) {
+      state.todos = updateTodoStatusForAgent(state.todos, "builder", "start");
+      await syncPlan(input.projectId, state, state.todos, {
+        agent: "reviewer",
+        details: "must-fix items found, handing back to builder",
+      });
+    } else {
+      state.todos = updateTodoStatusForAgent(
+        state.todos,
+        "reviewer",
+        "complete",
+      );
+      await syncPlan(input.projectId, state, state.todos, {
+        agent: "reviewer",
+        details: "review completed",
+      });
+    }
 
     return state;
   });

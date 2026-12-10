@@ -3,6 +3,7 @@ import type * as activities from "../activities";
 import {
   createAgentBasePayload,
   emptyPipeineState,
+  extractMustFixSection,
   WorkflowAgentMessage,
   WorkflowPipelineState,
 } from "../workflow-types";
@@ -16,6 +17,7 @@ const {
   runPlannerActivity,
   runDesignerActivity,
   runBuilderActivity,
+  runReviewerActivity,
 } = proxyActivities<typeof activities>({
   startToCloseTimeout: "10 minutes",
   retry: {
@@ -51,6 +53,23 @@ export async function codeAgentWorkflow(input: CodeAgentInput) {
     ...createAgentBasePayload(input, state, sandboxId),
     task: "Build the full React + tailwind app from the designer documents",
   });
+
+  const MAX_REVIEW_ROUNDS = 3;
+  for (let round = 0; round < MAX_REVIEW_ROUNDS; round++) {
+    state = await runReviewerActivity(
+      createAgentBasePayload(input, state, sandboxId),
+    );
+
+    const mustFix = extractMustFixSection(state.review);
+    if (!mustFix) {
+      break;
+    }
+
+    state = await runBuilderActivity({
+      ...createAgentBasePayload(input, state, sandboxId),
+      task: `Fix only the following MUST FIX issues reported by the reviewer:\n\n${mustFix}`,
+    });
+  }
 
   const filePaths = Object.keys(state.files);
   const hasFiles = filePaths.length > 0;

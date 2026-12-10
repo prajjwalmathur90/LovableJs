@@ -49,3 +49,25 @@ export function createAgentBasePayload(
     state,
   };
 }
+
+export function extractMustFixSection(review: string): string | null {
+  if (!review || !review.trim()) {
+    return null;
+  }
+
+  const match = review.match(
+    /MUST\s*FIX\s*:([\s\S]*?)(?:\n\s*NICE\s*TO\s*HAVE\s*:|$)/i,
+  );
+  if (!match) {
+    return null;
+  }
+
+  const body = match[1].trim();
+  const normalized = body.replace(/^[-*•\s]+/gm, "").trim();
+
+  if (!normalized || /^none\.?$/i.test(normalized)) {
+    return null;
+  }
+
+  return `MUST FIX:\n${body}`;
+}
