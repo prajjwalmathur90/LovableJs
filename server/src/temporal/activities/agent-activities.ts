@@ -12,6 +12,7 @@ import {
   savePlanMessage,
 } from "../../repositories/message.repository";
 import { runDesigner } from "../../agents/designer/run";
+import { runBuilder } from "../../agents/builder/run";
 
 export async function loadMessages(
   projectId: string,
@@ -135,6 +136,55 @@ export async function runDesignerActivity(
     await syncPlan(input.projectId, state, state.todos, {
       agent: "designer",
       details: "design completed, Handing off to builder",
+    });
+
+    return state;
+  });
+}
+
+export async function runBuilderActivity(
+  input: AgentBasePayload & { task: string },
+): Promise<WorkflowPipelineState> {
+  if (!hasllm()) {
+    return { ...input.state };
+  }
+
+  return withHeartbeat(async (beat) => {
+    const state = { ...input.state };
+
+    await syncPlan(input.projectId, state, state.todos, {
+      agent: "builder",
+      details: "building the app",
+    });
+
+    const result = await runBuilder({
+      prompt: input.prompt,
+      todos: state.todos,
+      thread: state.thread,
+      sandBoxId: input.sandboxId,
+      files: state.files,
+      design: state.design,
+      task: input.task,
+      signal: cancellationSignal(),
+      onProgress: beat,
+      onTodos: async (_todos, activity) => {
+        if (activity) {
+          await syncPlan(input.projectId, state, state.todos, activity);
+        }
+        beat();
+      },
+    });
+
+    state.thread = result.thread;
+    state.files = result.files;
+    state.builderNotes = result.notes;
+
+    state.todos = updateTodoStatusForAgent(state.todos, "builder", "complete");
+    state.todos = updateTodoStatusForAgent(state.todos, "reviewer", "start");
+
+    await syncPlan(input.projectId, state, state.todos, {
+      agent: "builder",
+      details: "build completed, Handing off to reviewer",
     });
 
     return state;

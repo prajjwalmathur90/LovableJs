@@ -15,6 +15,7 @@ const {
   loadMessages,
   runPlannerActivity,
   runDesignerActivity,
+  runBuilderActivity,
 } = proxyActivities<typeof activities>({
   startToCloseTimeout: "10 minutes",
   retry: {
@@ -42,6 +43,10 @@ export async function codeAgentWorkflow(input: CodeAgentInput) {
 
   state = await runPlannerActivity(createAgentBasePayload(input, state));
   state = await runDesignerActivity(createAgentBasePayload(input, state));
+  state = await runBuilderActivity({
+    ...createAgentBasePayload(input, state),
+    task: "Build the full React + tailwind app from the designer documents",
+  });
 
   const SAMPLE_SUMMARY = "A custom React app tailored to create TODO list app";
   const title = await generateTitle(SAMPLE_SUMMARY);
