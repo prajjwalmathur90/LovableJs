@@ -40,10 +40,11 @@ export function emptyPipeineState(thread: WorkflowAgentMessage[]) {
 export function createAgentBasePayload(
   input: CodeAgentInput,
   state: WorkflowPipelineState,
+  sandboxId = input.projectId,
 ) {
   return {
     projectId: input.projectId,
-    sandboxId: input.projectId,
+    sandboxId,
     prompt: input.prompt,
     state,
   };

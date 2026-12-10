@@ -41,10 +41,14 @@ export async function codeAgentWorkflow(input: CodeAgentInput) {
     thread as WorkflowAgentMessage[],
   );
 
-  state = await runPlannerActivity(createAgentBasePayload(input, state));
-  state = await runDesignerActivity(createAgentBasePayload(input, state));
+  state = await runPlannerActivity(
+    createAgentBasePayload(input, state, sandboxId),
+  );
+  state = await runDesignerActivity(
+    createAgentBasePayload(input, state, sandboxId),
+  );
   state = await runBuilderActivity({
-    ...createAgentBasePayload(input, state),
+    ...createAgentBasePayload(input, state, sandboxId),
     task: "Build the full React + tailwind app from the designer documents",
   });
 

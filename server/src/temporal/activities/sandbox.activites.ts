@@ -1,5 +1,5 @@
 import {
-  ensureSandbox,
+  provisionProjectSandbox,
   writeSandboxFiles as writeSandboxFilesLib,
   readSandboxFiles as readSandboxFilesLib,
   readSandboxTree as readSandboxTreeLib,
@@ -9,8 +9,7 @@ import {
 } from "../../lib/sandbox";
 
 export async function createSandbox(projectId: string): Promise<string> {
-  const sandboxDir = await ensureSandbox(projectId);
-  return sandboxDir;
+  return await provisionProjectSandbox(projectId);
 }
 
 export async function writeSandboxFiles(
