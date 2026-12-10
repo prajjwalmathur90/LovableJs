@@ -1,7 +1,6 @@
 import fs from "fs/promises";
 import path from "path";
-import * as esbuild from "esbuild";
-import { CommandExitError, Sandbox } from "e2b";
+import { CommandExitError, FileType, Sandbox, type EntryInfo } from "e2b";
 import { sandboxRoot } from "../config/constants";
 import { env } from "../config/env";
 import {
@@ -262,7 +261,9 @@ function getE2bConnectOpts(): { apiKey: string } | undefined {
   return env.E2B_API_KEY ? { apiKey: env.E2B_API_KEY } : undefined;
 }
 
-async function createAndBindProjectSandbox(projectId: string): Promise<Sandbox> {
+async function createAndBindProjectSandbox(
+  projectId: string,
+): Promise<Sandbox> {
   if (!env.E2B_API_KEY) {
     throw new Error("E2B_API_KEY is not configured");
   }
@@ -286,10 +287,9 @@ async function createAndBindProjectSandbox(projectId: string): Promise<Sandbox> 
   }
 }
 
-async function resolveE2bSandbox(
+async function findExistingE2bSandbox(
   sandboxId: string,
-  createIfMissing: boolean,
-): Promise<Sandbox> {
+): Promise<Sandbox | null> {
   if (!sandboxId || typeof sandboxId !== "string" || !sandboxId.trim()) {
     throw new Error("Invalid sandbox ID");
   }
@@ -297,29 +297,33 @@ async function resolveE2bSandbox(
   const project = await getProjectById(sandboxId);
 
   if (project) {
-    if (project.e2bSandboxId) {
-      const sandbox = await Sandbox.connect(
-        project.e2bSandboxId,
-        getE2bConnectOpts(),
-      );
-      if (createIfMissing) {
-        await ensureSandboxReady(sandbox);
-      }
-      return sandbox;
+    if (!project.e2bSandboxId) {
+      return null;
     }
-
-    if (!createIfMissing) {
-      throw new Error("Sandbox is not provisioned for this project");
-    }
-
-    return await createAndBindProjectSandbox(project.id);
+    return await Sandbox.connect(project.e2bSandboxId, getE2bConnectOpts());
   }
 
-  const sandbox = await Sandbox.connect(sandboxId, getE2bConnectOpts());
-  if (createIfMissing) {
-    await ensureSandboxReady(sandbox);
+  return await Sandbox.connect(sandboxId, getE2bConnectOpts());
+}
+
+async function resolveE2bSandbox(
+  sandboxId: string,
+  createIfMissing: boolean,
+): Promise<Sandbox> {
+  const existing = await findExistingE2bSandbox(sandboxId);
+
+  if (existing) {
+    if (createIfMissing) {
+      await ensureSandboxReady(existing);
+    }
+    return existing;
   }
-  return sandbox;
+
+  if (!createIfMissing) {
+    throw new Error("Sandbox is not provisioned for this project");
+  }
+
+  return await createAndBindProjectSandbox(sandboxId);
 }
 
 /**
@@ -605,6 +609,7 @@ const SKIP_FILES = new Set([
   "pnpm-lock.yaml",
   ".DS_Store",
   "Thumbs.db",
+  COMPILE_SCRIPT_NAME,
 ]);
 
 // Maximum size allowed for an individual file.
@@ -645,105 +650,71 @@ const MAX_TRACKED_BYTE_SIZE = 1024 * 1024 * 10;
 export async function readSandboxTree(
   sandboxId: string,
 ): Promise<FileCollection> {
-  // Validate the sandbox ID and get the absolute root directory.
-  const root = validateSandboxId(sandboxId);
+  const sandbox = await findExistingE2bSandbox(sandboxId);
+  if (!sandbox) {
+    return {};
+  }
 
-  // Store collected files using relative paths as keys.
   const files: FileCollection = {};
 
-  /**
-   * Recursively explores one directory.
-   *
-   * "current" is the absolute path of the directory being examined.
-   *
-   * For example:
-   *   First call:  /app/sandboxes/demo
-   *   Later call:  /app/sandboxes/demo/src
-   *
-   * The function calls itself for directories that are not excluded.
-   */
-  const walk = async (current: string) => {
-    // Initially, no directory entries have been collected.
-    let entries = [];
+  const walk = async (current: string): Promise<void> => {
+    let entries: EntryInfo[] = [];
 
     try {
-      // List the current directory.
-      //
-      // withFileTypes: true gives us Dirent objects, allowing us
-      // to check whether an entry is a file, directory, or symlink.
-      entries = await fs.readdir(current, {
-        withFileTypes: true,
-      });
+      entries = await sandbox.files.list(current);
     } catch {
-      // If the directory cannot be read, skip this directory.
-      //
-      // This is a best-effort strategy, but it silently hides errors.
       return;
     }
 
-    // Examine every entry in the current directory.
+    const dirsToVisit: string[] = [];
+    const filesToRead: { relativePosix: string; fullPath: string }[] = [];
+
     for (const entry of entries) {
-      // Skip symbolic links rather than following them during traversal.
-      if (entry.isSymbolicLink()) continue;
+      if (entry.type === FileType.SYMLINK || entry.symlinkTarget) {
+        continue;
+      }
 
-      // Construct the absolute path to the current entry.
-      const fullPath = path.join(current, entry.name);
-
-      // If this entry is a directory, decide whether to explore it.
-      if (entry.isDirectory()) {
-        // Explore the directory only if its name is not excluded.
+      if (entry.type === FileType.DIR) {
         if (!SKIP_DIRS.has(entry.name)) {
-          await walk(fullPath);
+          dirsToVisit.push(entry.path);
         }
-
-        // Directories are not collected as files.
-        // Continue to the next entry.
         continue;
       }
 
-      // Skip entries that are not ordinary files, and files whose
-      // names appear in SKIP_FILES.
-      if (!entry.isFile() || SKIP_FILES.has(entry.name)) {
+      if (entry.type !== FileType.FILE || SKIP_FILES.has(entry.name)) {
         continue;
       }
 
-      try {
-        // Get metadata for the file, including its size in bytes.
-        const stat = await fs.stat(fullPath);
-
-        // Skip files larger than the configured individual size limit.
-        if (stat.size > MAX_TRACKED_BYTE_SIZE) continue;
-
-        // Convert the absolute file path into a path relative to root.
-        //
-        // Example:
-        // root     = /app/sandboxes/demo
-        // fullPath = /app/sandboxes/demo/src/index.ts
-        //
-        // relativePosix = src/index.ts
-        //
-        // Forward slashes provide consistent keys across platforms.
-        const relativePosix = path.relative(root, fullPath).replace(/\\/g, "/");
-
-        // Read the file as UTF-8 text and save its contents.
-        //
-        // Example:
-        // files["src/index.ts"] = "console.log('Hello World');"
-        files[relativePosix] = await fs.readFile(fullPath, "utf8");
-      } catch {
-        // Skip files that cannot be inspected or read.
-        //
-        // Like the directory-level catch above, this intentionally
-        // ignores errors rather than reporting them to the caller.
+      if (entry.size > MAX_TRACKED_BYTE_SIZE) {
+        continue;
       }
+
+      const relativePosix = path.posix.relative(SANDBOX_WORKDIR, entry.path);
+      if (
+        !relativePosix ||
+        relativePosix.startsWith("..") ||
+        path.posix.isAbsolute(relativePosix)
+      ) {
+        continue;
+      }
+
+      filesToRead.push({ relativePosix, fullPath: entry.path });
     }
+
+    await Promise.all([
+      ...filesToRead.map(async ({ relativePosix, fullPath }) => {
+        try {
+          files[relativePosix] = await sandbox.files.read(fullPath);
+        } catch {
+          // Skip files that cannot be read.
+        }
+      }),
+      ...dirsToVisit.map((dirPath) => walk(dirPath)),
+    ]);
   };
 
-  // Start exploring from the sandbox's root directory.
-  // This waits until the recursive traversal has completed.
-  await walk(root);
+  await walk(SANDBOX_WORKDIR);
 
-  // Return the collected files as a FileCollection.
   return files;
 }
 
@@ -863,130 +834,46 @@ export async function runSandboxCommand(
 |--------------------------------------------------------------------------
 */
 
-const ENTRY_CANDIDATES = [
-  "src/App.tsx",
-  "src/App.jsx",
-  "src/App.ts",
-  "src/App.js",
-  "app/page.tsx",
-  "app/page.jsx",
-  "src/app/page.tsx",
-  "src/app/page.jsx",
-  "App.tsx",
-  "App.jsx",
-  "App.ts",
-  "App.js",
-];
-
-async function findSandboxEntry(sandboxDir: string): Promise<string> {
-  for (const candidate of ENTRY_CANDIDATES) {
-    const candidatePath = path.resolve(sandboxDir, candidate);
-    assertPathInsideRoot(
-      sandboxDir,
-      candidatePath,
-      `Unsafe entry path: ${candidate}`,
-    );
-
-    try {
-      await fs.access(candidatePath);
-      return candidate.replace(/\\/g, "/");
-    } catch {
-      // Candidate does not exist; check next entry path.
-    }
-  }
-
-  throw new Error(
-    `No entry file found in sandbox. Expected one of: ${ENTRY_CANDIDATES.join(", ")}`,
-  );
-}
-
 /**
- * Bundles a sandbox React project using esbuild and returns self-contained HTML
- * ready to be rendered in a browser preview.
+ * Bundles a sandbox React project inside E2B using the bootstrapped compile script
+ * and returns self-contained HTML ready to be rendered in a browser preview.
  */
 export async function compileSandbox(sandboxId: string): Promise<string> {
-  const sandboxDir = validateSandboxId(sandboxId);
-  const entryRelative = await findSandboxEntry(sandboxDir);
+  const sandbox = await findExistingE2bSandbox(sandboxId);
+  if (!sandbox) {
+    throw new Error(
+      "No entry file found in sandbox: project sandbox is not provisioned",
+    );
+  }
 
-  const bootstrapSource = `
-import React from "react";
-import { createRoot } from "react-dom/client";
-import * as AppModule from "./${entryRelative}";
+  await ensureSandboxReady(sandbox);
 
-type AppExports = {
-  default?: React.ComponentType;
-  App?: React.ComponentType;
-  Page?: React.ComponentType;
-};
+  try {
+    const result = await sandbox.commands.run(`node "${COMPILE_SCRIPT_NAME}"`, {
+      cwd: SANDBOX_WORKDIR,
+      timeoutMs: SANDBOX_COMMAND_TIMEOUT_MS,
+    });
 
-const exportsObj = AppModule as AppExports;
-const AppComponent = exportsObj.default ?? exportsObj.App ?? exportsObj.Page;
+    if (result.exitCode !== 0) {
+      throw new Error(
+        result.stderr.trim() ||
+          result.stdout.trim() ||
+          result.error ||
+          `Preview compile failed with exit code ${result.exitCode}`,
+      );
+    }
 
-const rootEl = document.getElementById("root");
-if (!rootEl) {
-  throw new Error("Root container #root not found");
-}
-if (!AppComponent) {
-  throw new Error("No React component exported from ./${entryRelative}");
-}
+    return result.stdout;
+  } catch (error) {
+    if (error instanceof CommandExitError) {
+      throw new Error(
+        error.stderr?.trim() ||
+          error.stdout?.trim() ||
+          error.error ||
+          error.message,
+      );
+    }
 
-createRoot(rootEl).render(React.createElement(AppComponent));
-`;
-
-  const result = await esbuild.build({
-    absWorkingDir: sandboxDir,
-    stdin: {
-      contents: bootstrapSource,
-      resolveDir: sandboxDir,
-      loader: "tsx",
-    },
-    bundle: true,
-    write: false,
-    outfile: "bundle.js",
-    format: "iife",
-    platform: "browser",
-    target: ["es2020"],
-    jsx: "automatic",
-    nodePaths: [
-      path.resolve(sandboxDir, "node_modules"),
-      path.resolve(__dirname, "../../node_modules"),
-      path.resolve(__dirname, "../../../node_modules"),
-    ],
-    loader: {
-      ".ts": "ts",
-      ".tsx": "tsx",
-      ".js": "js",
-      ".jsx": "jsx",
-      ".css": "css",
-    },
-    define: {
-      "process.env.NODE_ENV": '"production"',
-    },
-  });
-
-  const jsOutput = result.outputFiles.find((file) => file.path.endsWith(".js"));
-  const cssOutputs = result.outputFiles.filter((file) =>
-    file.path.endsWith(".css"),
-  );
-
-  const bundledJs = (jsOutput?.text ?? "").replace(/<\/script/gi, "<\\/script");
-  const bundledCss = cssOutputs
-    .map((file) => file.text)
-    .join("\n")
-    .replace(/<\/style/gi, "<\\/style");
-
-  return `<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sandbox Preview</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    ${bundledCss ? `<style>${bundledCss}</style>` : ""}
-  </head>
-  <body>
-    <div id="root"></div>
-    <script>${bundledJs}</script>
-  </body>
-</html>`;
+    throw error;
+  }
 }
