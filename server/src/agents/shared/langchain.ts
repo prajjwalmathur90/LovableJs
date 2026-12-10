@@ -65,6 +65,7 @@ function streamStateFromChunk(chunk: unknown): AgentStreamState {
 export async function streamAgentValues(
   stream: AsyncIterable<unknown> | Promise<AsyncIterable<unknown>>,
   onProgress?: () => void,
+  onState?: (state: AgentStreamState) => void,
 ): Promise<{ todos: unknown[]; messages: unknown[] }> {
   let lastMessages: unknown[] = [];
   let lastTodos: unknown[] = [];
@@ -81,6 +82,9 @@ export async function streamAgentValues(
     if (todos.length > 0) {
       lastTodos = todos;
     }
+    if (messages.length > 0 || todos.length > 0) {
+      onState?.({ todos: lastTodos, messages: lastMessages });
+    }
   }
 
   return { todos: lastTodos, messages: lastMessages };
@@ -93,13 +97,13 @@ export function isRecursionLimitExceeded(error: unknown): boolean {
 
   const record = error as {
     message?: string;
-    lc_code_code?: string;
+    lc_error_code?: string;
     name?: string;
   };
 
   return (
     record.message?.includes("Recursion limit exceeded") ||
-    record.lc_code_code === "GRAPH_RECURSION_LIMIT" ||
+    record.lc_error_code === "GRAPH_RECURSION_LIMIT" ||
     record.name === "GraphRecursionError"
   );
 }

@@ -48,21 +48,38 @@ export async function codeAgentWorkflow(input: CodeAgentInput) {
     task: "Build the full React + tailwind app from the designer documents",
   });
 
-  const SAMPLE_SUMMARY = "A custom React app tailored to create TODO list app";
-  const title = await generateTitle(SAMPLE_SUMMARY);
-  const response = await generateResponse(SAMPLE_SUMMARY);
+  const filePaths = Object.keys(state.files);
+  const hasFiles = filePaths.length > 0;
+
+  const buildSummary = [
+    `User request: ${input.prompt}`,
+    state.builderNotes ? `Builder summary: ${state.builderNotes}` : "",
+    hasFiles
+      ? `Files built: ${filePaths.join(", ")}`
+      : "No files were generated.",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const title = hasFiles
+    ? (await generateTitle(buildSummary)) || "Generated App"
+    : "Build Failed";
+  const response = hasFiles
+    ? (await generateResponse(buildSummary)) ||
+      state.builderNotes ||
+      `Built ${filePaths.length} file(s) for your application.`
+    : state.builderNotes || "Failed to generate application files.";
 
   await saveResult({
     projectId: input.projectId,
     content: response,
     title,
-    files: {
-      "src/App.tsx": `export default function App() {\n  return <div>Hello from codeAgent</div>;\n}\n`,
-    },
+    files: state.files,
     sandboxUrl: `/api/preview/${input.projectId}`,
+    isError: !hasFiles,
   });
 
   return {
-    files: null,
+    files: hasFiles ? state.files : null,
   };
 }

@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { exec, type ExecException } from "child_process";
+import * as esbuild from "esbuild";
 import { sandboxRoot } from "../config/constants";
 import { promisify } from "util";
 
@@ -818,4 +819,138 @@ export async function runSandboxCommand(
       error instanceof Error ? error.message : String(error),
     );
   }
+}
+
+/*
+|--------------------------------------------------------------------------
+| 10. COMPILE SANDBOX ENTRYPOINT INTO PREVIEW HTML
+|--------------------------------------------------------------------------
+*/
+
+const ENTRY_CANDIDATES = [
+  "src/App.tsx",
+  "src/App.jsx",
+  "src/App.ts",
+  "src/App.js",
+  "app/page.tsx",
+  "app/page.jsx",
+  "src/app/page.tsx",
+  "src/app/page.jsx",
+  "App.tsx",
+  "App.jsx",
+  "App.ts",
+  "App.js",
+];
+
+async function findSandboxEntry(sandboxDir: string): Promise<string> {
+  for (const candidate of ENTRY_CANDIDATES) {
+    const candidatePath = path.resolve(sandboxDir, candidate);
+    assertPathInsideRoot(
+      sandboxDir,
+      candidatePath,
+      `Unsafe entry path: ${candidate}`,
+    );
+
+    try {
+      await fs.access(candidatePath);
+      return candidate.replace(/\\/g, "/");
+    } catch {
+      // Candidate does not exist; check next entry path.
+    }
+  }
+
+  throw new Error(
+    `No entry file found in sandbox. Expected one of: ${ENTRY_CANDIDATES.join(", ")}`,
+  );
+}
+
+/**
+ * Bundles a sandbox React project using esbuild and returns self-contained HTML
+ * ready to be rendered in a browser preview.
+ */
+export async function compileSandbox(sandboxId: string): Promise<string> {
+  const sandboxDir = validateSandboxId(sandboxId);
+  const entryRelative = await findSandboxEntry(sandboxDir);
+
+  const bootstrapSource = `
+import React from "react";
+import { createRoot } from "react-dom/client";
+import * as AppModule from "./${entryRelative}";
+
+type AppExports = {
+  default?: React.ComponentType;
+  App?: React.ComponentType;
+  Page?: React.ComponentType;
+};
+
+const exportsObj = AppModule as AppExports;
+const AppComponent = exportsObj.default ?? exportsObj.App ?? exportsObj.Page;
+
+const rootEl = document.getElementById("root");
+if (!rootEl) {
+  throw new Error("Root container #root not found");
+}
+if (!AppComponent) {
+  throw new Error("No React component exported from ./${entryRelative}");
+}
+
+createRoot(rootEl).render(React.createElement(AppComponent));
+`;
+
+  const result = await esbuild.build({
+    absWorkingDir: sandboxDir,
+    stdin: {
+      contents: bootstrapSource,
+      resolveDir: sandboxDir,
+      loader: "tsx",
+    },
+    bundle: true,
+    write: false,
+    outfile: "bundle.js",
+    format: "iife",
+    platform: "browser",
+    target: ["es2020"],
+    jsx: "automatic",
+    nodePaths: [
+      path.resolve(sandboxDir, "node_modules"),
+      path.resolve(__dirname, "../../node_modules"),
+      path.resolve(__dirname, "../../../node_modules"),
+    ],
+    loader: {
+      ".ts": "ts",
+      ".tsx": "tsx",
+      ".js": "js",
+      ".jsx": "jsx",
+      ".css": "css",
+    },
+    define: {
+      "process.env.NODE_ENV": '"production"',
+    },
+  });
+
+  const jsOutput = result.outputFiles.find((file) => file.path.endsWith(".js"));
+  const cssOutputs = result.outputFiles.filter((file) =>
+    file.path.endsWith(".css"),
+  );
+
+  const bundledJs = (jsOutput?.text ?? "").replace(/<\/script/gi, "<\\/script");
+  const bundledCss = cssOutputs
+    .map((file) => file.text)
+    .join("\n")
+    .replace(/<\/style/gi, "<\\/style");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sandbox Preview</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    ${bundledCss ? `<style>${bundledCss}</style>` : ""}
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>${bundledJs}</script>
+  </body>
+</html>`;
 }

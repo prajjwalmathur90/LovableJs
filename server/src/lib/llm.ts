@@ -1,4 +1,5 @@
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
+import { messageText } from "../agents/shared/langchain";
 import { getChatModel } from "./model";
 
 export async function runPlainPrompt(
@@ -12,9 +13,5 @@ export async function runPlainPrompt(
     new HumanMessage(userPrompt),
   ]);
 
-  if (typeof response?.content === "string") {
-    return response.content.trim();
-  }
-
-  return "";
+  return messageText(response?.content).trim();
 }

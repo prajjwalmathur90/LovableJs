@@ -1,6 +1,7 @@
 import { tool } from "langchain";
 import { z } from "zod";
 import {
+  compileSandbox,
   FileCollection,
   readSandboxFiles,
   runSandboxCommand,
@@ -87,5 +88,34 @@ export function createBuilderTools(
     },
   );
 
-  return { terminalTools, readFilesTool, createOrUpdateFilesTool };
+  const compilePreviewTool = tool(
+    async () => {
+      try {
+        await compileSandbox(sandBoxId);
+        onWrite();
+        return "SUCCESS: Preview bundle compiled cleanly.";
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return `COMPILE FAILED: ${message}`;
+      }
+    },
+    {
+      name: "compilePreview",
+      description:
+        "Bundle the sandbox entry point (src/App.tsx) with esbuild to verify there are no missing files or syntax/import errors before finishing.",
+      schema: z.object({
+        note: z
+          .string()
+          .optional()
+          .describe("Optional verification note (can be omitted)"),
+      }),
+    },
+  );
+
+  return {
+    terminalTools,
+    readFilesTool,
+    createOrUpdateFilesTool,
+    compilePreviewTool,
+  };
 }

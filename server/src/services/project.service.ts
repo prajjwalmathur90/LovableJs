@@ -5,8 +5,8 @@ import {
   getAllProjects,
   getProjectById,
 } from "../repositories/project.repository";
-import { notFound } from "../utils/api-error";
-import { FileCollection } from "../lib/sandbox";
+import { badRequest, notFound } from "../utils/api-error";
+import { compileSandbox, FileCollection } from "../lib/sandbox";
 import { startCodeAgentWorkflow } from "../temporal/client";
 
 const HELLO_WORLD_FILES: FileCollection = {
@@ -44,4 +44,18 @@ export async function createProjectService(data: CreateProjectDto) {
   });
 
   return project;
+}
+
+export async function previewProjectService(projectId: string): Promise<string> {
+  await getProjectByIdService(projectId);
+
+  try {
+    return await compileSandbox(projectId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.startsWith("No entry file found")) {
+      throw notFound(message);
+    }
+    throw badRequest("Failed to compile sandbox preview", message);
+  }
 }

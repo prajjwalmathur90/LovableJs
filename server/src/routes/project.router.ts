@@ -4,6 +4,7 @@ import {
   createProjectController,
   getAllProjectsController,
   getProjectByIdController,
+  previewProjectController,
 } from "../controllers/project.controller";
 import { createProjectSchema } from "../dtos/project.dto";
 import { validateBody, validateId } from "../middleware";
@@ -16,6 +17,11 @@ projectRouter.get(
   "/:projectId/messages",
   validateId("projectId"),
   getMessagesByProjectIdController,
+);
+projectRouter.get(
+  "/:projectId/preview",
+  validateId("projectId"),
+  previewProjectController,
 );
 projectRouter.post(
   "/",

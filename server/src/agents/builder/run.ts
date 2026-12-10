@@ -2,9 +2,9 @@ import { createAgent } from "langchain";
 import { getChatModel, hasllm } from "../../lib/model";
 import { BuilderInput, BuilderOutput } from "../types";
 import { createBuilderTools } from "./tools";
-import env from "../../config/env";
 import { BUILDER_PROMPT } from "./prompt";
-import { FileCollection } from "../../lib/sandbox";
+import { FileCollection, readSandboxTree } from "../../lib/sandbox";
+import { formatBuildStepsForBuilder } from "../../lib/plan";
 import {
   isRecursionLimitExceeded,
   lastAssistantText,
@@ -17,33 +17,45 @@ export async function runBuilder(input: BuilderInput): Promise<BuilderOutput> {
     return {
       thread: input.thread,
       files: input.files,
-      notes: "Created plan using the default plan",
+      notes: "Skipped build because no LLM provider key is configured.",
     };
   }
 
   const files: FileCollection = { ...input.files };
 
-  const { terminalTools, readFilesTool, createOrUpdateFilesTool } =
-    createBuilderTools(input.sandBoxId, files, () =>
-      input.onProgress?.(),
-    );
+  const {
+    terminalTools,
+    readFilesTool,
+    createOrUpdateFilesTool,
+    compilePreviewTool,
+  } = createBuilderTools(input.sandBoxId, files, () => input.onProgress?.());
 
   const agent = createAgent({
     name: "builder",
-    model: getChatModel(env.GEMINI_MODEL, true),
-    tools: [terminalTools, readFilesTool, createOrUpdateFilesTool],
+    model: getChatModel(undefined, true),
+    tools: [
+      terminalTools,
+      readFilesTool,
+      createOrUpdateFilesTool,
+      compilePreviewTool,
+    ],
     systemPrompt: BUILDER_PROMPT,
     version: "v1",
     signal: input.signal,
   });
 
   const fileListing = Object.keys(files).join(", ") || "[No files]";
+  const buildSteps = formatBuildStepsForBuilder(input.todos);
 
-  const contextTillNow = `
-  Task:\n${input.task}\n\n
-  Existing Files: ${fileListing}\n\n
-  Design: \n${input.design}\n\n
-  `;
+  const contextParts = [
+    `User Request:\n${input.prompt}`,
+    `Task:\n${input.task}`,
+    buildSteps,
+    `Existing Files: ${fileListing}`,
+    input.design ? `Design:\n${input.design}` : "",
+  ].filter(Boolean);
+
+  const contextTillNow = contextParts.join("\n\n");
 
   const agentInput = {
     messages: [
@@ -55,32 +67,54 @@ export async function runBuilder(input: BuilderInput): Promise<BuilderOutput> {
   };
 
   let lastMessages: unknown[] = [];
+  let hitRecursionLimit = false;
 
   try {
     const stream = await agent.stream(agentInput, {
       streamMode: "values",
-      recursionLimit: 16,
+      recursionLimit: 48,
     });
 
-    const result = await streamAgentValues(stream, input.onProgress);
+    const result = await streamAgentValues(
+      stream,
+      input.onProgress,
+      ({ messages }) => {
+        if (messages.length > 0) {
+          lastMessages = messages;
+        }
+      },
+    );
 
     lastMessages = result.messages;
   } catch (error) {
     if (!isRecursionLimitExceeded(error)) {
       throw error;
     }
+    hitRecursionLimit = true;
     input.onProgress?.();
   }
 
+  const diskFiles = await readSandboxTree(input.sandBoxId);
+  const finalFiles = Object.keys(diskFiles).length > 0 ? diskFiles : files;
+  const writtenPaths = Object.keys(finalFiles);
+
+  const assistantSummary = lastAssistantText(lastMessages);
   const notes =
-    lastAssistantText(lastMessages) ||
-    "[Hardcoded] Builder created the files for the project";
+    assistantSummary ||
+    (writtenPaths.length > 0
+      ? `${
+          hitRecursionLimit
+            ? "Reached builder step limit after creating/updating"
+            : "Created/updated"
+        } ${writtenPaths.length} file(s): ${writtenPaths.join(", ")}.`
+      : "Builder finished without generating files.");
+
   await input.onTodos?.([], { agent: "builder", details: notes });
   const thread = appendAgentMessage(input.thread, "builder", notes);
 
   return {
     notes,
     thread,
-    files,
+    files: finalFiles,
   };
 }
