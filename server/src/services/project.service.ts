@@ -6,19 +6,8 @@ import {
   getProjectById,
 } from "../repositories/project.repository";
 import { badRequest, notFound } from "../utils/api-error";
-import { compileSandbox, FileCollection } from "../lib/sandbox";
+import { compileSandbox } from "../lib/sandbox";
 import { startCodeAgentWorkflow } from "../temporal/client";
-
-const HELLO_WORLD_FILES: FileCollection = {
-  "src/App.tsx": `export default function App() {
-  return (
-    <div>
-      <h1>Hello World</h1>
-    </div>
-  );
-}
-`,
-};
 
 export async function getAllProjectsService() {
   return await getAllProjects();
@@ -46,7 +35,9 @@ export async function createProjectService(data: CreateProjectDto) {
   return project;
 }
 
-export async function previewProjectService(projectId: string): Promise<string> {
+export async function previewProjectService(
+  projectId: string,
+): Promise<string> {
   await getProjectByIdService(projectId);
 
   try {

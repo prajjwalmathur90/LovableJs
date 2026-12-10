@@ -1,9 +1,21 @@
 import fs from "fs/promises";
 import path from "path";
-import { exec, type ExecException } from "child_process";
 import * as esbuild from "esbuild";
+import { CommandExitError, Sandbox } from "e2b";
 import { sandboxRoot } from "../config/constants";
-import { promisify } from "util";
+import { env } from "../config/env";
+import {
+  getProjectById,
+  updateProjectE2bSandboxId,
+} from "../repositories/project.repository";
+import { notFound } from "../utils/api-error";
+
+export const SANDBOX_WORKDIR = "/home/user/app";
+const COMPILE_SCRIPT_NAME = ".lovable-complie.mjs";
+const COMPILE_SCRIPT_SOURCE_PATH = path.resolve(
+  __dirname,
+  "../../scripts/sandbox-compile-preview.mjs",
+);
 
 /*
 |--------------------------------------------------------------------------
@@ -224,6 +236,161 @@ function sanitizeSandboxRelativePath(relativePath: string): string {
   return cleaned;
 }
 
+/**
+ * Converts a relative sandbox path into an absolute POSIX path inside SANDBOX_WORKDIR.
+ */
+export function toSandboxAbsolute(relativePath: string): string {
+  const sanitized = sanitizeSandboxRelativePath(relativePath).replace(
+    /\\/g,
+    "/",
+  );
+  const absolutePath = path.posix.resolve(SANDBOX_WORKDIR, sanitized);
+  const relative = path.posix.relative(SANDBOX_WORKDIR, absolutePath);
+
+  if (
+    !relative ||
+    relative.startsWith("..") ||
+    path.posix.isAbsolute(relative)
+  ) {
+    throw new Error(`Invalid sandbox path: ${relativePath}`);
+  }
+
+  return absolutePath;
+}
+
+function getE2bConnectOpts(): { apiKey: string } | undefined {
+  return env.E2B_API_KEY ? { apiKey: env.E2B_API_KEY } : undefined;
+}
+
+async function createAndBindProjectSandbox(projectId: string): Promise<Sandbox> {
+  if (!env.E2B_API_KEY) {
+    throw new Error("E2B_API_KEY is not configured");
+  }
+
+  const sandbox = await Sandbox.create({ apiKey: env.E2B_API_KEY });
+
+  try {
+    const updated = await updateProjectE2bSandboxId(
+      projectId,
+      sandbox.sandboxId,
+    );
+    if (!updated) {
+      throw new Error("Project not found!");
+    }
+
+    await bootstrapSandbox(sandbox);
+    return sandbox;
+  } catch (error) {
+    await sandbox.kill().catch(() => {});
+    throw error;
+  }
+}
+
+async function resolveE2bSandbox(
+  sandboxId: string,
+  createIfMissing: boolean,
+): Promise<Sandbox> {
+  if (!sandboxId || typeof sandboxId !== "string" || !sandboxId.trim()) {
+    throw new Error("Invalid sandbox ID");
+  }
+
+  const project = await getProjectById(sandboxId);
+
+  if (project) {
+    if (project.e2bSandboxId) {
+      const sandbox = await Sandbox.connect(
+        project.e2bSandboxId,
+        getE2bConnectOpts(),
+      );
+      if (createIfMissing) {
+        await ensureSandboxReady(sandbox);
+      }
+      return sandbox;
+    }
+
+    if (!createIfMissing) {
+      throw new Error("Sandbox is not provisioned for this project");
+    }
+
+    return await createAndBindProjectSandbox(project.id);
+  }
+
+  const sandbox = await Sandbox.connect(sandboxId, getE2bConnectOpts());
+  if (createIfMissing) {
+    await ensureSandboxReady(sandbox);
+  }
+  return sandbox;
+}
+
+/**
+ * Ensures an E2B sandbox exists for the given project, creating and persisting one if missing.
+ */
+export async function provisionProjectSandbox(
+  projectId: string,
+): Promise<string> {
+  const project = await getProjectById(projectId);
+  if (!project) {
+    throw notFound("Project not found");
+  }
+
+  if (project.e2bSandboxId) {
+    const sandbox = await Sandbox.connect(
+      project.e2bSandboxId,
+      getE2bConnectOpts(),
+    );
+    await ensureSandboxReady(sandbox);
+    return project.e2bSandboxId;
+  }
+
+  const sandbox = await createAndBindProjectSandbox(project.id);
+  return sandbox.sandboxId;
+}
+
+async function ensureSandboxReady(sandbox: Sandbox): Promise<void> {
+  try {
+    await sandbox.files.read(
+      path.posix.join(SANDBOX_WORKDIR, COMPILE_SCRIPT_NAME),
+    );
+  } catch {
+    await bootstrapSandbox(sandbox);
+  }
+}
+
+/**
+ * Initializes the E2B sandbox working directory, uploads the preview compiler script,
+ * and installs required React, esbuild, and Lucide dependencies.
+ */
+export async function bootstrapSandbox(sandbox: Sandbox): Promise<void> {
+  const mkdirResult = await sandbox.commands.run(
+    `mkdir -p "${SANDBOX_WORKDIR}"`,
+  );
+  if (mkdirResult.exitCode !== 0) {
+    throw new Error(
+      `Failed to create sandbox working directory: ${mkdirResult.stderr || mkdirResult.error || `exit code ${mkdirResult.exitCode}`}`,
+    );
+  }
+
+  const compileScript = await fs.readFile(COMPILE_SCRIPT_SOURCE_PATH, "utf8");
+  const targetScriptPath = path.posix.join(
+    SANDBOX_WORKDIR,
+    COMPILE_SCRIPT_NAME,
+  );
+  await sandbox.files.write(targetScriptPath, compileScript);
+
+  const installResult = await sandbox.commands.run(
+    "npm install --no-audit --no-fund react react-dom esbuild lucide-react",
+    {
+      cwd: SANDBOX_WORKDIR,
+      timeoutMs: 120_000,
+    },
+  );
+  if (installResult.exitCode !== 0) {
+    throw new Error(
+      `Failed to install sandbox packages: ${installResult.stderr || installResult.error || `exit code ${installResult.exitCode}`}`,
+    );
+  }
+}
+
 /*
 |--------------------------------------------------------------------------
 | 3. VALIDATE A SANDBOX ID
@@ -340,77 +507,24 @@ export async function writeSandboxFiles(
   sandboxId: string,
   fileCollection: FileCollection,
 ): Promise<string> {
-  // Validate the sandbox ID and ensure that its directory exists.
-  const sandboxDir = await ensureSandbox(sandboxId);
+  const sandbox = await resolveE2bSandbox(sandboxId, true);
 
-  // If there is no usable collection, return the sandbox path.
-  //
-  // An empty object also results in no files being written.
   if (!fileCollection || typeof fileCollection !== "object") {
-    return sandboxDir;
+    return SANDBOX_WORKDIR;
   }
 
-  // Convert the collection into file-writing tasks.
-  //
-  // Example:
-  //
-  // {
-  //   "README.md": "# Demo",
-  //   "src/index.ts": "console.log('Hello');"
-  // }
-  //
-  // Object.entries() produces:
-  //
-  // [
-  //   ["README.md", "# Demo"],
-  //   ["src/index.ts", "console.log('Hello');"]
-  // ]
-  //
-  // Promise.all() waits for all tasks to finish.
-  // Multiple files can be processed concurrently.
-  await Promise.all(
-    Object.entries(fileCollection).map(async ([relativePath, content]) => {
-      // Clean the caller-supplied relative file path.
-      const cleanedPath = sanitizeSandboxRelativePath(relativePath);
-
-      // Construct the absolute path of the target file.
-      //
-      // Example:
-      // sandboxDir = /app/sandboxes/demo
-      // cleanedPath = src/index.ts
-      //
-      // filePath = /app/sandboxes/demo/src/index.ts
-      const filePath = path.resolve(sandboxDir, cleanedPath);
-
-      // Verify that the resulting path is strictly inside the sandbox.
-      //
-      // If the validation fails, throw an error instead of
-      // proceeding with this write operation.
-      assertPathInsideRoot(
-        sandboxDir,
-        filePath,
-        `Unsafe file path: ${relativePath}`,
-      );
-
-      // Create the parent directory of the file, including any
-      // missing nested directories.
-      //
-      // For src/components/Button.tsx, this creates:
-      // src/components/
-      await fs.mkdir(path.dirname(filePath), {
-        recursive: true,
-      });
-
-      // Write the provided string to the file using UTF-8 encoding.
-      //
-      // If the file already exists, its contents are normally replaced.
-      await fs.writeFile(filePath, content, "utf8");
+  const entries = Object.entries(fileCollection).map(
+    ([relativePath, content]) => ({
+      path: toSandboxAbsolute(relativePath),
+      data: content,
     }),
   );
 
-  // Return the absolute path to the sandbox.
-  // The contents of the files are not returned.
-  return sandboxDir;
+  if (entries.length > 0) {
+    await sandbox.files.write(entries);
+  }
+
+  return SANDBOX_WORKDIR;
 }
 
 /*
@@ -446,42 +560,23 @@ export async function readSandboxFiles(
   sandboxId: string,
   filePaths: string[],
 ): Promise<FileEntry[]> {
-  // Validate the sandbox ID and calculate its absolute path.
-  // Unlike ensureSandbox(), this does not create the directory.
-  const sandboxDir = validateSandboxId(sandboxId);
-
-  // Collect the file paths and their contents here.
-  const results: FileEntry[] = [];
-
-  // Process the requested paths one at a time.
-  for (const rawPath of filePaths) {
-    // Normalize the caller-supplied relative file path.
-    const cleanedPath = sanitizeSandboxRelativePath(rawPath);
-
-    // Resolve the requested file against the sandbox directory.
-    const filePath = path.resolve(sandboxDir, cleanedPath);
-
-    // Make sure the target remains inside the sandbox.
-    assertPathInsideRoot(sandboxDir, filePath, `Unsafe file path: ${rawPath}`);
-
-    // Read the file as UTF-8 text.
-    //
-    // If the file doesn't exist or cannot be read, this operation
-    // throws. This function does not catch that error.
-    const content = await fs.readFile(filePath, "utf8");
-
-    // Store the result using forward slashes for consistent API output.
-    //
-    // Example:
-    // src\index.ts -> src/index.ts
-    results.push({
-      path: cleanedPath.replace(/\\/g, "/"),
-      content,
-    });
+  if (!Array.isArray(filePaths) || filePaths.length === 0) {
+    return [];
   }
 
-  // Return the array of requested files and their contents.
-  return results;
+  const sandbox = await resolveE2bSandbox(sandboxId, false);
+
+  return await Promise.all(
+    filePaths.map(async (rawPath) => {
+      const absPath = toSandboxAbsolute(rawPath);
+      const content = await sandbox.files.read(absPath);
+
+      return {
+        path: path.posix.relative(SANDBOX_WORKDIR, absPath),
+        content,
+      };
+    }),
+  );
 }
 
 /*
@@ -658,16 +753,9 @@ export async function readSandboxTree(
 |--------------------------------------------------------------------------
 */
 
-// Promisified version of Node's child_process.exec() for async/await usage.
-const execAsync = promisify(exec);
-
 // Maximum execution time allowed for a command before terminating it.
 // 60,000 milliseconds = 1 minute.
 const SANDBOX_COMMAND_TIMEOUT_MS = 60_000;
-
-// Maximum amount of output data (in bytes) allowed on stdout or stderr.
-// 1024 * 1024 = 1,048,576 bytes = 1 MiB.
-const SANDBOX_COMMAND_MAX_BUFFER = 1024 * 1024; // 1MB
 
 /**
  * Formats standard output and standard error from a successful execution.
@@ -733,88 +821,36 @@ function formatCommandFailure(
   return parts.join("\n\n");
 }
 
-/**
- * Type guard that safely extracts an ExecException from an unknown error.
- *
- * PURPOSE:
- * Differentiate child_process execution errors (which carry process-specific
- * stdout and stderr streams) from standard JavaScript runtime exceptions.
- */
-function asExecException(error: unknown): ExecException | null {
-  // Verify that the error is an Error instance.
-  if (!(error instanceof Error)) return null;
-
-  // Check whether the error object contains stdout or stderr properties.
-  if (!("stdout" in error || "stderr" in error)) return null;
-
-  // Return the error cast to ExecException.
-  return error as ExecException;
-}
-
-/**
- * Executes a shell command inside the root directory of a sandbox.
- *
- * PURPOSE:
- * Run arbitrary terminal commands (such as dependency installation,
- * build commands, or scripts) within the target sandbox directory,
- * capturing and formatting stdout, stderr, and failure details.
- *
- * EXAMPLE:
- *
- * const output = await runSandboxCommand("demo", "ls -la");
- *
- * Possible success output:
- *   "total 8\ndrwxr-xr-x 2 user group 4096 README.md"
- *
- * Possible failure output:
- *   "Error: Command failed: non-existent-command\n\nstderr:\ncommand not found"
- *
- * RETURNS:
- * A Promise resolving to a formatted string containing either the command's
- * output or diagnostic error details upon failure.
- *
- * NOTE:
- * Unlike readSandboxFiles(), this function calls ensureSandbox(), creating
- * the sandbox directory if it does not already exist.
- * Execution is bounded by timeout (60s) and buffer size limits (1 MiB).
- */
 export async function runSandboxCommand(
   sandboxId: string,
   command: string,
 ): Promise<string> {
   try {
-    // Validate the sandbox ID and ensure the directory exists on disk.
-    // The command will be executed with this directory as its working directory (cwd).
-    const sandboxDir = await ensureSandbox(sandboxId);
+    const sandbox = await resolveE2bSandbox(sandboxId, true);
 
-    // Run the command asynchronously within the sandbox directory.
-    //
-    // cwd: sets the current working directory to the sandbox path.
-    // timeout: terminates the process if it exceeds SANDBOX_COMMAND_TIMEOUT_MS.
-    // maxBuffer: limits maximum stdout/stderr buffer to prevent memory exhaustion.
-    const { stdout, stderr } = await execAsync(command, {
-      cwd: sandboxDir,
-      timeout: SANDBOX_COMMAND_TIMEOUT_MS,
-      maxBuffer: SANDBOX_COMMAND_MAX_BUFFER,
+    const result = await sandbox.commands.run(command, {
+      cwd: SANDBOX_WORKDIR,
+      timeoutMs: SANDBOX_COMMAND_TIMEOUT_MS,
     });
 
-    // Format and return successful output.
-    return formatCommandSuccess(String(stdout), String(stderr));
-  } catch (error) {
-    // Attempt to treat the caught exception as an ExecException
-    // to access command-specific stdout and stderr streams.
-    const execError = asExecException(error);
-
-    // If the failure originated from child_process.exec, include streams in diagnostics.
-    if (execError) {
+    if (result.exitCode !== 0) {
       return formatCommandFailure(
-        execError.message,
-        String(execError.stdout ?? ""),
-        String(execError.stderr ?? ""),
+        result.error || `Command exited with code ${result.exitCode}`,
+        result.stdout,
+        result.stderr,
       );
     }
 
-    // Otherwise, format generic or unexpected errors.
+    return formatCommandSuccess(result.stdout, result.stderr);
+  } catch (error) {
+    if (error instanceof CommandExitError) {
+      return formatCommandFailure(
+        error.error || error.message,
+        error.stdout,
+        error.stderr,
+      );
+    }
+
     return formatCommandFailure(
       error instanceof Error ? error.message : String(error),
     );

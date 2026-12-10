@@ -40,4 +40,18 @@ export async function createProject(name: string, content: string) {
   });
 }
 
+export async function updateProjectE2bSandboxId(
+  projectId: string,
+  e2bSandboxId: string | null,
+) {
+  return await prisma.project.update({
+    where: {
+      id: projectId,
+    },
+    data: {
+      e2bSandboxId,
+    },
+  });
+}
+
 

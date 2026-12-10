@@ -48,6 +48,7 @@ export const env = {
   GEMINI_REASONING_EFFORT: resolveReasoningEffort(
     process.env.GEMINI_REASONING_EFFORT,
   ),
+  E2B_API_KEY: process.env.E2B_API_KEY || "",
 };
 
 export default env;
