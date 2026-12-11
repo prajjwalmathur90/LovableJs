@@ -5,6 +5,7 @@ export async function generateTitle(summary: string) {
   const title = await runPlainPrompt(FRAGMENT_TITLE_PROMPT, summary);
   return title
     ?.replace(/["'`“”]/g, "")
+    .replace(/\s+/g, " ")
     .trim()
     .slice(0, 40);
 }

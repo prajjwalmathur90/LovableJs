@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #fafaf8;
+  --surface: #ffffff;
+  --surface-muted: #f4f4f0;
+  --surface-hover: #efefe9;
+  --text: #18181b;
+  --text-muted: #71717a;
+  --border: #e5e5df;
+  --border-strong: #d4d4cc;
+  --primary: #18181b;
+  --primary-fg: #ffffff;
+  --code-bg: #f7f7f4;
+  --shadow-card: 0 1px 2px rgba(24, 24, 27, 0.04), 0 4px 12px rgba(24, 24, 27, 0.03);
+
+  --tok-comment: #8c8c85;
+  --tok-keyword: #8b2671;
+  --tok-string: #1f6f50;
+  --tok-function: #1d4ed8;
+  --tok-number: #b45309;
+  --tok-operator: #52525b;
+  --tok-punctuation: #71717a;
+  --tok-tag: #9a3412;
+  --tok-attr: #0f766e;
+}
+
+.dark {
+  --bg: #0f1117;
+  --surface: #161922;
+  --surface-muted: #1e222d;
+  --surface-hover: #252a37;
+  --text: #f4f4f5;
+  --text-muted: #a1a1aa;
+  --border: #262b36;
+  --border-strong: #363d4d;
+  --primary: #f4f4f5;
+  --primary-fg: #111318;
+  --code-bg: #12151d;
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.2);
+
+  --tok-comment: #6e7681;
+  --tok-keyword: #f472b6;
+  --tok-string: #6ee7b7;
+  --tok-function: #93c5fd;
+  --tok-number: #fbbf24;
+  --tok-operator: #cbd5e1;
+  --tok-punctuation: #94a3b8;
+  --tok-tag: #fda4af;
+  --tok-attr: #5eead4;
+}
+
+* {
+  box-sizing: border-box;
+  border-color: var(--border);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}

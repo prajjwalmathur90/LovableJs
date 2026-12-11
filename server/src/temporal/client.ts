@@ -61,10 +61,7 @@ export async function createCodeAgentWorkflow(input: CodeAgentInput) {
       `Started codeAgentWorkflow with workflowId: ${handle.workflowId}`,
     );
 
-    const result = await handle.result();
-
-    console.log("codeAgentWorkflow result:", result);
-    return result;
+    return { workflowId: handle.workflowId };
   } finally {
     await client.connection.close();
   }

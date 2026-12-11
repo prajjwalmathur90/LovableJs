@@ -1,5 +1,9 @@
 import { Router } from "express";
-import { getMessagesByProjectIdController } from "../controllers/message.controller";
+import {
+  createMessageController,
+  getMessagesByProjectIdController,
+} from "../controllers/message.controller";
+import { createMessageSchema } from "../dtos/message.dto";
 import {
   createProjectController,
   getAllProjectsController,
@@ -17,6 +21,12 @@ projectRouter.get(
   "/:projectId/messages",
   validateId("projectId"),
   getMessagesByProjectIdController,
+);
+projectRouter.post(
+  "/:projectId/messages",
+  validateId("projectId"),
+  validateBody(createMessageSchema),
+  createMessageController,
 );
 projectRouter.get(
   "/:projectId/preview",
